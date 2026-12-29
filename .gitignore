@@ -1,0 +1,14 @@
+# Build artifacts
+build/
+*.bin
+*.elf
+*.map
+
+# Host unit-test outputs
+unit-tests/host_test
+unit-tests/*.pgm
+unit-tests/*.png
+
+# OS / editor files
+.DS_Store
+*~
