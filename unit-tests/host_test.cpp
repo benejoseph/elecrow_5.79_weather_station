@@ -221,6 +221,74 @@ int main() {
     assert(curMetar.hasWindSpeed && approx(curMetar.windKmh, 0.0f));
     assert(!curMetar.hasWindDir);
 
+    // 4d. Test METAR temperature fallback (RMK T-group + body TT/DD) when temperature is null
+    const char *obsMetarTempRmk = R"JSON({
+      "properties": {
+        "timestamp": "2026-12-30T19:53:00+00:00",
+        "textDescription": "Cloudy",
+        "rawMessage": "KLAX 301953Z 15008KT 10SM OVC025 07/04 A3010 RMK AO2 SLP195 T00720044",
+        "temperature": { "unitCode": "wmoUnit:degC", "value": null }
+      }
+    })JSON";
+    CurrentConditions curMetarTemp;
+    BufferByteStream sObsTempRmk(obsMetarTempRmk, strlen(obsMetarTempRmk));
+    assert(parseLatestObservationJson(sObsTempRmk, curMetarTemp));
+    assert(curMetarTemp.hasTemp && approx(curMetarTemp.tempC, 7.2f, 0.05f));
+
+    const char *obsMetarTempNeg = R"JSON({
+      "properties": {
+        "timestamp": "2026-12-30T19:53:00+00:00",
+        "rawMessage": "KLAX 301953Z 00000KT 10SM CLR M02/M05 A3010",
+        "temperature": { "unitCode": "wmoUnit:degC", "value": null }
+      }
+    })JSON";
+    BufferByteStream sObsTempNeg(obsMetarTempNeg, strlen(obsMetarTempNeg));
+    assert(parseLatestObservationJson(sObsTempNeg, curMetarTemp));
+    assert(curMetarTemp.hasTemp && approx(curMetarTemp.tempC, -2.0f, 0.05f));
+
+    // 4e. Test /observations?limit=5 FeatureCollection: picks newest complete obs
+    //     without mixing fields across different observations
+    const char *obsCollectionJson = R"JSON({
+      "type": "FeatureCollection",
+      "features": [
+        {
+          "properties": {
+            "timestamp": "2026-12-30T19:55:00+00:00",
+            "textDescription": "Mostly Cloudy",
+            "temperature": { "unitCode": "wmoUnit:degC", "value": null },
+            "windSpeed": { "unitCode": "wmoUnit:km_h-1", "value": 99.0 }
+          }
+        },
+        {
+          "properties": {
+            "timestamp": "2026-12-30T19:53:00+00:00",
+            "textDescription": "Partly Cloudy",
+            "temperature": { "unitCode": "wmoUnit:degC", "value": 7.2 },
+            "relativeHumidity": { "unitCode": "wmoUnit:percent", "value": 78.0 },
+            "windSpeed": { "unitCode": "wmoUnit:km_h-1", "value": 11.1 },
+            "windDirection": { "unitCode": "wmoUnit:degree_(angle)", "value": 160 }
+          }
+        },
+        {
+          "properties": {
+            "timestamp": "2026-12-30T18:53:00+00:00",
+            "textDescription": "Fog",
+            "temperature": { "unitCode": "wmoUnit:degC", "value": 3.9 },
+            "windSpeed": { "unitCode": "wmoUnit:km_h-1", "value": 5.0 }
+          }
+        }
+      ]
+    })JSON";
+    CurrentConditions curCol;
+    BufferByteStream sObsCol(obsCollectionJson, strlen(obsCollectionJson));
+    assert(parseObservationsCollectionJson(sObsCol, curCol));
+    assert(curCol.hasTemp && approx(curCol.tempC, 7.2f, 0.05f));
+    assert(curCol.hasWindSpeed && approx(curCol.windKmh, 11.1f, 0.05f));
+    assert(strcmp(curCol.description, "Partly Cloudy") == 0);
+    int64_t expectedColTs = 0;
+    assert(parseIso8601Utc("2026-12-30T19:53:00+00:00", &expectedColTs));
+    assert(curCol.timestampUtc == expectedColTs);
+
     // 5. Test /gridpoints JSON (with PT1H, PT2H, PT6H, nulls, unrelated keys)
     const char *gridJson = R"JSON({
       "type": "Feature",

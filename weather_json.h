@@ -45,6 +45,7 @@ bool parsePointsJson(ByteStream &stream, WeatherLocation &outLoc);
 bool parseFirstStationJson(ByteStream &stream, char *outStationId, size_t outSize);
 int parseStationsJson(ByteStream &stream, char outIds[][16], int maxCount);
 bool parseLatestObservationJson(ByteStream &stream, CurrentConditions &outCur);
+bool parseObservationsCollectionJson(ByteStream &stream, CurrentConditions &outCur);
 bool parseGridpointsJson(ByteStream &stream, int64_t startHourUtc, WeatherData &outData);
 bool parseForecastPeriodsJson(ByteStream &stream, WeatherData &outData);
 

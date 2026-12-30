@@ -1030,6 +1030,10 @@ static bool parseObsAdapter(ByteStream &s, void *ctx) {
     return parseLatestObservationJson(s, *static_cast<CurrentConditions *>(ctx));
 }
 
+static bool parseObsCollectionAdapter(ByteStream &s, void *ctx) {
+    return parseObservationsCollectionJson(s, *static_cast<CurrentConditions *>(ctx));
+}
+
 static bool parseGridAdapter(ByteStream &s, void *ctx) {
     GridParseTarget *t = static_cast<GridParseTarget *>(ctx);
     return parseGridpointsJson(s, t->startHourUtc, *t->data);
@@ -1076,7 +1080,14 @@ static bool fetchWeatherData(WeatherData &outData, char *errBuf, size_t errBufSi
                       outData.location.candidateStationCount, outData.location.stationId);
     }
 
-    // 2. Try up to the first 5 nearest stations until one reports a non-null temperature
+    // 2. Synchronize wall clock first (falls back to observation timestamp if NTP fails)
+    int64_t nowUtc = 0;
+    bool haveNtpTime = syncNtpTime(&nowUtc);
+
+    // 3. Try up to the first 5 nearest stations until one reports a non-null temperature.
+    //    Use /observations?limit=5 (with /observations/latest?require_qc=false fallback)
+    //    to avoid require_qc=true delays, and take all current fields from that single
+    //    observation/station without mixing across stations.
     int numCandidates = outData.location.candidateStationCount;
     if (numCandidates <= 0 && outData.location.stationId[0] != '\0') {
         strncpy(outData.location.candidateStations[0], outData.location.stationId, 15);
@@ -1095,17 +1106,36 @@ static bool fetchWeatherData(WeatherData &outData, char *errBuf, size_t errBufSi
 
         char obsUrl[128];
         snprintf(obsUrl, sizeof(obsUrl),
-                 "https://api.weather.gov/stations/%s/observations/latest",
+                 "https://api.weather.gov/stations/%s/observations?limit=5",
                  candId);
         char obsErr[64] = {0};
         CurrentConditions candObs;
-        if (!fetchWeatherJson(obsUrl, parseObsAdapter, &candObs, obsErr, sizeof(obsErr))) {
+        bool obsOk = fetchWeatherJson(obsUrl, parseObsCollectionAdapter, &candObs, obsErr, sizeof(obsErr));
+        if (!obsOk) {
+            snprintf(obsUrl, sizeof(obsUrl),
+                     "https://api.weather.gov/stations/%s/observations/latest?require_qc=false",
+                     candId);
+            obsOk = fetchWeatherJson(obsUrl, parseObsAdapter, &candObs, obsErr, sizeof(obsErr));
+        }
+        if (!obsOk) {
             Serial.printf("Warning: station %s observation failed (%s)\n", candId, obsErr);
             continue;
         }
 
-        Serial.printf("Obs [%d/%d] %s: temp=%s (%.1f C), rh=%s (%.0f%%), wind=%s (%.1f km/h, dir=%s %.0f deg), desc=\"%s\"\n",
-                      i + 1, numCandidates, candId,
+        char obsTimeStr[32] = "unknown";
+        if (candObs.timestampUtc > 0) {
+            LocalTimeParts olt = utcToLocalParts(candObs.timestampUtc);
+            if (haveNtpTime) {
+                int ageMin = static_cast<int>((nowUtc - candObs.timestampUtc) / 60LL);
+                snprintf(obsTimeStr, sizeof(obsTimeStr), "%02d:%02d (%dm old)",
+                         olt.hour, olt.minute, ageMin);
+            } else {
+                snprintf(obsTimeStr, sizeof(obsTimeStr), "%02d:%02d", olt.hour, olt.minute);
+            }
+        }
+
+        Serial.printf("Obs [%d/%d] %s @ %s: temp=%s (%.1f C), rh=%s (%.0f%%), wind=%s (%.1f km/h, dir=%s %.0f deg), desc=\"%s\"\n",
+                      i + 1, numCandidates, candId, obsTimeStr,
                       candObs.hasTemp ? "ok" : "null", candObs.tempC,
                       candObs.hasHumidity ? "ok" : "null", candObs.humidityPct,
                       candObs.hasWindSpeed ? "ok" : "null", candObs.windKmh,
@@ -1133,9 +1163,7 @@ static bool fetchWeatherData(WeatherData &outData, char *errBuf, size_t errBufSi
         outData.location.stationId[sizeof(outData.location.stationId) - 1] = '\0';
     }
 
-    // 3. Synchronize wall clock (or fall back to observation timestamp)
-    int64_t nowUtc = 0;
-    if (!syncNtpTime(&nowUtc)) {
+    if (!haveNtpTime) {
         if (outData.current.timestampUtc > 1700000000LL) {
             nowUtc = outData.current.timestampUtc;
             Serial.println("Warning: NTP failed, using observation timestamp");

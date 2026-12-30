@@ -375,26 +375,125 @@ static bool parseMetarWind(const char *raw, float *outWindKmh,
     return false;
 }
 
-// 3. /stations/{id}/observations/latest
-bool parseLatestObservationJson(ByteStream &stream, CurrentConditions &outCur) {
+// Parse air temperature (deg C) from a METAR rawMessage string.
+// Prefers high-precision RMK group (e.g. T00720050 -> +7.2 C, T10230050 -> -2.3 C),
+// falling back to standard body group (e.g. 07/05, M02/M05, 07/, 07/MM).
+static bool parseMetarTemp(const char *raw, float *outTempC) {
+    if (!raw || !outTempC) return false;
+
+    bool inRmk = false;
+    bool haveBodyTemp = false;
+    float bodyTempC = 0.0f;
+
+    const char *p = raw;
+    while (*p != '\0') {
+        while (*p == ' ') p++;
+        if (*p == '\0') break;
+        const char *tokStart = p;
+        while (*p != '\0' && *p != ' ') p++;
+        size_t len = static_cast<size_t>(p - tokStart);
+
+        if (len == 3 && tokStart[0] == 'R' && tokStart[1] == 'M' && tokStart[2] == 'K') {
+            inRmk = true;
+            continue;
+        }
+
+        if (inRmk) {
+            // High-precision temperature/dewpoint group: Tsnnn[snnn] (9 chars: 'T' + 8 digits)
+            if (len == 9 && tokStart[0] == 'T' &&
+                (tokStart[1] == '0' || tokStart[1] == '1')) {
+                bool allDigits = true;
+                for (size_t i = 1; i < 9; i++) {
+                    if (!isdigit(static_cast<unsigned char>(tokStart[i]))) {
+                        allDigits = false;
+                        break;
+                    }
+                }
+                if (allDigits) {
+                    int tenths = (tokStart[2] - '0') * 100 +
+                                 (tokStart[3] - '0') * 10 +
+                                 (tokStart[4] - '0');
+                    float tC = static_cast<float>(tenths) / 10.0f;
+                    if (tokStart[1] == '1') tC = -tC;
+                    *outTempC = tC;
+                    return true;
+                }
+            }
+            continue;
+        }
+
+        // Standard body group before RMK: [M]dd/[[M]dd|MM]
+        if (!haveBodyTemp && len >= 3 && len <= 7) {
+            const char *slash = nullptr;
+            for (const char *c = tokStart; c < p; c++) {
+                if (*c == '/') {
+                    slash = c;
+                    break;
+                }
+            }
+            if (!slash || slash == tokStart) continue;
+
+            const char *tPtr = tokStart;
+            bool tNeg = false;
+            if (*tPtr == 'M') {
+                tNeg = true;
+                tPtr++;
+            }
+            if (slash - tPtr != 2 ||
+                !isdigit(static_cast<unsigned char>(tPtr[0])) ||
+                !isdigit(static_cast<unsigned char>(tPtr[1]))) {
+                continue;
+            }
+
+            // Validate dewpoint side so we don't match fractions like 1/2SM
+            const char *dPtr = slash + 1;
+            size_t dLen = static_cast<size_t>(p - dPtr);
+            bool validDew = false;
+            if (dLen == 0) {
+                validDew = true;
+            } else if (dLen == 2 && dPtr[0] == 'M' && dPtr[1] == 'M') {
+                validDew = true;
+            } else {
+                if (dLen >= 1 && dPtr[0] == 'M') {
+                    dPtr++;
+                    dLen--;
+                }
+                if (dLen == 2 &&
+                    isdigit(static_cast<unsigned char>(dPtr[0])) &&
+                    isdigit(static_cast<unsigned char>(dPtr[1]))) {
+                    validDew = true;
+                }
+            }
+            if (!validDew) continue;
+
+            int val = (tPtr[0] - '0') * 10 + (tPtr[1] - '0');
+            bodyTempC = tNeg ? -static_cast<float>(val) : static_cast<float>(val);
+            haveBodyTemp = true;
+        }
+    }
+
+    if (haveBodyTemp) {
+        *outTempC = bodyTempC;
+        return true;
+    }
+    return false;
+}
+
+static void populateObservationFilter(JsonObject propsFilter) {
+    propsFilter["timestamp"] = true;
+    propsFilter["textDescription"] = true;
+    propsFilter["rawMessage"] = true;
+    propsFilter["temperature"] = true;
+    propsFilter["relativeHumidity"] = true;
+    propsFilter["windSpeed"] = true;
+    propsFilter["windDirection"] = true;
+    propsFilter["precipitationLastHour"] = true;
+}
+
+static bool parseObservationProps(JsonObjectConst props, CurrentConditions &outCur) {
     memset(&outCur, 0, sizeof(outCur));
+    if (props.isNull()) return false;
 
-    JsonDocument filter;
-    filter["properties"]["timestamp"] = true;
-    filter["properties"]["textDescription"] = true;
-    filter["properties"]["rawMessage"] = true;
-    filter["properties"]["temperature"] = true;
-    filter["properties"]["relativeHumidity"] = true;
-    filter["properties"]["windSpeed"] = true;
-    filter["properties"]["windDirection"] = true;
-    filter["properties"]["precipitationLastHour"] = true;
-
-    JsonDocument doc;
-    JsonByteReader reader(stream);
-    DeserializationError err = deserializeJson(doc, reader, DeserializationOption::Filter(filter));
-    if (err) return false;
-
-    JsonObjectConst props = doc["properties"];
     safeCopy(outCur.description, sizeof(outCur.description), props["textDescription"] | "");
 
     const char *ts = props["timestamp"] | "";
@@ -407,6 +506,15 @@ bool parseLatestObservationJson(ByteStream &stream, CurrentConditions &outCur) {
         const char *uom = props["temperature"]["unitCode"] | "";
         outCur.tempC = convertTempToCelsius(raw, uom);
         outCur.hasTemp = true;
+    }
+
+    const char *rawMetar = props["rawMessage"] | "";
+    if (!outCur.hasTemp && rawMetar[0] != '\0') {
+        float metarTempC = 0.0f;
+        if (parseMetarTemp(rawMetar, &metarTempC)) {
+            outCur.tempC = metarTempC;
+            outCur.hasTemp = true;
+        }
     }
 
     if (!props["relativeHumidity"]["value"].isNull()) {
@@ -427,8 +535,7 @@ bool parseLatestObservationJson(ByteStream &stream, CurrentConditions &outCur) {
     }
 
     // Fallback: parse wind from METAR rawMessage if structured wind fields are null
-    if (!outCur.hasWindSpeed || !outCur.hasWindDir) {
-        const char *rawMetar = props["rawMessage"] | "";
+    if ((!outCur.hasWindSpeed || !outCur.hasWindDir) && rawMetar[0] != '\0') {
         float metarKmh = 0.0f;
         bool metarHasDir = false;
         float metarDeg = 0.0f;
@@ -453,6 +560,76 @@ bool parseLatestObservationJson(ByteStream &stream, CurrentConditions &outCur) {
 
     outCur.valid = (outCur.hasTemp || outCur.description[0] != '\0');
     return outCur.valid;
+}
+
+// 3. /stations/{id}/observations/latest
+bool parseLatestObservationJson(ByteStream &stream, CurrentConditions &outCur) {
+    memset(&outCur, 0, sizeof(outCur));
+
+    JsonDocument filter;
+    populateObservationFilter(filter["properties"].to<JsonObject>());
+
+    JsonDocument doc;
+    JsonByteReader reader(stream);
+    DeserializationError err = deserializeJson(doc, reader, DeserializationOption::Filter(filter));
+    if (err) return false;
+
+    return parseObservationProps(doc["properties"], outCur);
+}
+
+// 3b. /stations/{id}/observations?limit=5
+// Picks the newest single observation from the same station that has a temperature,
+// without mixing fields across different observations or stations.
+bool parseObservationsCollectionJson(ByteStream &stream, CurrentConditions &outCur) {
+    memset(&outCur, 0, sizeof(outCur));
+
+    JsonDocument filter;
+    populateObservationFilter(filter["features"][0]["properties"].to<JsonObject>());
+    populateObservationFilter(filter["properties"].to<JsonObject>());
+
+    JsonDocument doc;
+    JsonByteReader reader(stream);
+    DeserializationError err = deserializeJson(doc, reader, DeserializationOption::Filter(filter));
+    if (err) return false;
+
+    JsonArrayConst features = doc["features"].as<JsonArrayConst>();
+    if (!features.isNull() && features.size() > 0) {
+        bool haveBestTemp = false;
+        CurrentConditions bestTemp;
+        memset(&bestTemp, 0, sizeof(bestTemp));
+
+        bool haveBestFallback = false;
+        CurrentConditions bestFallback;
+        memset(&bestFallback, 0, sizeof(bestFallback));
+
+        for (JsonObjectConst feat : features) {
+            CurrentConditions obs;
+            if (!parseObservationProps(feat["properties"], obs)) continue;
+
+            if (obs.hasTemp) {
+                if (!haveBestTemp || obs.timestampUtc > bestTemp.timestampUtc) {
+                    bestTemp = obs;
+                    haveBestTemp = true;
+                }
+            } else if (!haveBestFallback || obs.timestampUtc > bestFallback.timestampUtc) {
+                bestFallback = obs;
+                haveBestFallback = true;
+            }
+        }
+
+        if (haveBestTemp) {
+            outCur = bestTemp;
+            return true;
+        }
+        if (haveBestFallback) {
+            outCur = bestFallback;
+            return true;
+        }
+        return false;
+    }
+
+    // Also support single Feature payloads if returned
+    return parseObservationProps(doc["properties"], outCur);
 }
 
 // 4. /gridpoints/{wfo}/{x},{y}

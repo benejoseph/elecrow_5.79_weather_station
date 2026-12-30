@@ -369,11 +369,17 @@ static void drawHeader(const WeatherData &data, LocalTimeCallback toLocal) {
     }
 }
 
-static void drawCurrentPanel(const WeatherData &data, UnitSystem units) {
+static void drawCurrentPanel(const WeatherData &data, LocalTimeCallback toLocal, UnitSystem units) {
     // Vertical separator between left panel and plots
     fillRect(DIVIDER_X, HEADER_H, DIVIDER_X + 1, DISPLAY_H - 1, BLACK);
 
     drawText(14, 34, "CURRENT", 16, BLACK);
+    if (data.current.timestampUtc > 0 && toLocal) {
+        LocalTimeParts olt = toLocal(data.current.timestampUtc);
+        char obsBuf[16];
+        snprintf(obsBuf, sizeof(obsBuf), "Obs %02d:%02d", olt.hour, olt.minute);
+        drawTextRight(LEFT_PANEL_W - 14, 34, obsBuf, 16, BLACK);
+    }
     fillRect(14, 52, LEFT_PANEL_W - 14, 52, BLACK);
 
     // Big temperature readout
@@ -898,7 +904,7 @@ void renderWeatherDashboard(const WeatherData &data, LocalTimeCallback toLocal,
                             UnitSystem units) {
     Paint_Clear(WHITE);
     drawHeader(data, toLocal);
-    drawCurrentPanel(data, units);
+    drawCurrentPanel(data, toLocal, units);
     drawTemperaturePlot(data, units);
     drawPrecipitationPlot(data, toLocal, units);
     drawPageDotsRight(false);
@@ -1104,7 +1110,7 @@ void renderWeatherSummary(const WeatherData &data, LocalTimeCallback toLocal,
                           UnitSystem units) {
     Paint_Clear(WHITE);
     drawHeader(data, toLocal);
-    drawCurrentPanel(data, units);
+    drawCurrentPanel(data, toLocal, units);
 
     const int areaLeft = DIVIDER_X + 2;          // 206
     const int rightStripW = 18;                  // reserve strip for vertical page dots
