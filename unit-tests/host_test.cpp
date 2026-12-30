@@ -476,11 +476,36 @@ int main() {
     assert(approx(data.summaryPeriods[1].windMinKmh, 7.0f * 1.60934f, 0.1f));
     assert(approx(data.summaryPeriods[1].windMaxKmh, 12.0f * 1.60934f, 0.1f));
 
+    // 7. Test single formatClockTime helper (24h & 12h, full & hour-only)
+    char tBuf[24];
+    formatClockTime(tBuf, sizeof(tBuf), 0, 5, TIME_FORMAT_24H);
+    assert(strcmp(tBuf, "00:05") == 0);
+    formatClockTime(tBuf, sizeof(tBuf), 0, 5, TIME_FORMAT_12H);
+    assert(strcmp(tBuf, "12:05 AM") == 0);
+    formatClockTime(tBuf, sizeof(tBuf), 12, 0, TIME_FORMAT_12H);
+    assert(strcmp(tBuf, "12:00 PM") == 0);
+    formatClockTime(tBuf, sizeof(tBuf), 15, 38, TIME_FORMAT_12H);
+    assert(strcmp(tBuf, "3:38 PM") == 0);
+    formatClockTime(tBuf, sizeof(tBuf), 23, 59, TIME_FORMAT_24H);
+    assert(strcmp(tBuf, "23:59") == 0);
+    formatClockTime(tBuf, sizeof(tBuf), 23, 59, TIME_FORMAT_12H);
+    assert(strcmp(tBuf, "11:59 PM") == 0);
+    formatClockTime(tBuf, sizeof(tBuf), 0, 0, TIME_FORMAT_24H, true);
+    assert(strcmp(tBuf, "00h") == 0);
+    formatClockTime(tBuf, sizeof(tBuf), 0, 0, TIME_FORMAT_12H, true);
+    assert(strcmp(tBuf, "12a") == 0);
+    formatClockTime(tBuf, sizeof(tBuf), 12, 0, TIME_FORMAT_12H, true);
+    assert(strcmp(tBuf, "12p") == 0);
+    formatClockTime(tBuf, sizeof(tBuf), 15, 0, TIME_FORMAT_12H, true);
+    assert(strcmp(tBuf, "3p") == 0);
+
     printf("ALL PARSER UNIT TESTS PASSED!\n");
 
     // Render summary view (rain / thunder / partly sunny) in both Imperial & Metric
     renderWeatherSummary(data, mockPst, UNIT_IMPERIAL);
     savePbm("preview_summary_imperial.pgm");
+    renderWeatherSummary(data, mockPst, UNIT_IMPERIAL, TIME_FORMAT_12H);
+    savePbm("preview_summary_imperial_12h.pgm");
     renderWeatherSummary(data, mockPst, UNIT_METRIC);
     savePbm("preview_summary_metric.pgm");
 
@@ -543,9 +568,11 @@ int main() {
                       "Edit WIFI_SSID, WIFI_PASSWORD, WEATHER_LAT, and WEATHER_LON in config.h and re-upload.");
     savePbm("preview_error.pgm");
 
-    // Render preview 4: Imperial weather dashboard
+    // Render preview 4: Imperial weather dashboard (24h & 12h)
     renderWeatherDashboard(data, mockPst, UNIT_IMPERIAL);
     savePbm("preview_imperial.pgm");
+    renderWeatherDashboard(data, mockPst, UNIT_IMPERIAL, TIME_FORMAT_12H);
+    savePbm("preview_imperial_12h.pgm");
 
     // Render preview 5..9: Menu & submenus (using 5 major US cities)
     static const EditableLocation testLocs[5] = {

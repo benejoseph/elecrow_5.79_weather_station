@@ -11,6 +11,7 @@ struct WebSetupCallbacks {
     int locationCount;
     int *activeLocationIndex;
     UnitSystem *activeUnits;
+    TimeFormat *activeTimeFormat;
     int *refreshIntervalMin;
     bool *refreshFromNvs;
     char *wifiSsid;
@@ -19,6 +20,7 @@ struct WebSetupCallbacks {
     size_t wifiPassSize;
 
     void (*saveUnits)(UnitSystem units);
+    void (*saveTimeFormat)(TimeFormat fmt);
     void (*saveRefreshInterval)(int minutes);
     void (*clearRefreshInterval)();
     void (*saveLocationSlot)(int idx, const char *label, double lat, double lon, const char *tzPosix);
@@ -29,6 +31,7 @@ struct WebSetupCallbacks {
     const char *(*resolveTz)(const char *tzArg);
     const char *(*authModeName)(wifi_auth_mode_t mode);
     void (*onUnitsChanged)();
+    void (*onTimeFormatChanged)();
     void (*onRefreshChanged)();
     void (*onLocationChanged)();
     void (*onWifiChanged)();

@@ -38,6 +38,7 @@ RTC_DATA_ATTR static char rtcLastIp[24] = "";
 
 // Active user preferences (persisted in NVS via Preferences)
 static UnitSystem gActiveUnits = UNIT_METRIC;
+static TimeFormat gTimeFormat = TIME_FORMAT_24H;
 static int gLocationIndex = 0;
 static HomeView gHomeView = HOME_VIEW_SUMMARY;
 
@@ -213,6 +214,24 @@ static void saveUnitPreference(UnitSystem units) {
     Preferences prefs;
     if (prefs.begin("weather", false)) {
         prefs.putBool("imperial", (units == UNIT_IMPERIAL));
+        prefs.end();
+    }
+}
+
+static TimeFormat loadTimeFormatPreference() {
+    Preferences prefs;
+    if (prefs.begin("weather", true)) {
+        bool is12h = prefs.getBool("time_12h", false);
+        prefs.end();
+        return is12h ? TIME_FORMAT_12H : TIME_FORMAT_24H;
+    }
+    return TIME_FORMAT_24H;
+}
+
+static void saveTimeFormatPreference(TimeFormat fmt) {
+    Preferences prefs;
+    if (prefs.begin("weather", false)) {
+        prefs.putBool("time_12h", (fmt == TIME_FORMAT_12H));
         prefs.end();
     }
 }
@@ -528,8 +547,9 @@ static void printSerialWifiHelp() {
     Serial.println("  clearlocs       Reset all location slots to config.h defaults");
     Serial.println();
     Serial.println("General:");
+    Serial.println("  time [12|24]    Show or set clock format (12-hour AM/PM or 24-hour)");
     Serial.println("  refresh [min]   Show or set refresh interval in minutes (min: 1, or 'refresh default')");
-    Serial.println("  show            Show active WiFi, location, and refresh summary");
+    Serial.println("  show            Show active WiFi, location, time format, and refresh summary");
     Serial.println("  exit            Exit Setup mode");
     Serial.println("  help            Show this help");
     Serial.println("==============================================");
@@ -562,6 +582,8 @@ static void printSerialWifiStatus() {
                   gLocationIndex + 1, loc.label, loc.lat, loc.lon, loc.tzPosix);
     Serial.printf("Refresh Interval: %d min [%s]\n",
                   gRefreshIntervalMin, gRefreshFromNvs ? "NVS" : "default");
+    Serial.printf("Time Format: %s\n",
+                  (gTimeFormat == TIME_FORMAT_12H) ? "12-hour (AM/PM)" : "24-hour");
 }
 
 static const char *resolveTzAlias(const char *tzArg) {
@@ -909,6 +931,28 @@ static bool handleSerialWifiCommand(const char *rawLine, MenuViewState *menuStat
         Serial.println("Cleared NVS location overrides. Reverted to config.h defaults.");
         printSerialLocations();
         return true;
+    } else if (strcmp(cmd, "time") == 0 || strcmp(cmd, "timefmt") == 0 || strcmp(cmd, "clock") == 0) {
+        if (arg[0] == '\0') {
+            Serial.printf("Time Format: %s (usage: time <12|24>)\n",
+                          (gTimeFormat == TIME_FORMAT_12H) ? "12-hour (AM/PM)" : "24-hour");
+            return true;
+        }
+        if (strcasecmp(arg, "12") == 0 || strcasecmp(arg, "12h") == 0 || strcasecmp(arg, "12hr") == 0) {
+            gTimeFormat = TIME_FORMAT_12H;
+            saveTimeFormatPreference(gTimeFormat);
+            if (menuState) menuState->activeTimeFormat = gTimeFormat;
+            Serial.println("Time format saved to NVS: 12-hour (AM/PM).");
+            return true;
+        }
+        if (strcasecmp(arg, "24") == 0 || strcasecmp(arg, "24h") == 0 || strcasecmp(arg, "24hr") == 0) {
+            gTimeFormat = TIME_FORMAT_24H;
+            saveTimeFormatPreference(gTimeFormat);
+            if (menuState) menuState->activeTimeFormat = gTimeFormat;
+            Serial.println("Time format saved to NVS: 24-hour.");
+            return true;
+        }
+        Serial.println("Usage: time <12|24>  (e.g., 'time 12' or 'time 24')");
+        return false;
     } else if (strcmp(cmd, "refresh") == 0 || strcmp(cmd, "interval") == 0) {
         if (arg[0] == '\0') {
             Serial.printf("Refresh Interval: %d min [%s] (config.h default: %d min, min: %d, max: %d)\n",
@@ -1125,12 +1169,13 @@ static bool fetchWeatherData(WeatherData &outData, char *errBuf, size_t errBufSi
         char obsTimeStr[32] = "unknown";
         if (candObs.timestampUtc > 0) {
             LocalTimeParts olt = utcToLocalParts(candObs.timestampUtc);
+            char obsClk[16];
+            formatClockTime(obsClk, sizeof(obsClk), olt.hour, olt.minute, gTimeFormat);
             if (haveNtpTime) {
                 int ageMin = static_cast<int>((nowUtc - candObs.timestampUtc) / 60LL);
-                snprintf(obsTimeStr, sizeof(obsTimeStr), "%02d:%02d (%dm old)",
-                         olt.hour, olt.minute, ageMin);
+                snprintf(obsTimeStr, sizeof(obsTimeStr), "%s (%dm old)", obsClk, ageMin);
             } else {
-                snprintf(obsTimeStr, sizeof(obsTimeStr), "%02d:%02d", olt.hour, olt.minute);
+                snprintf(obsTimeStr, sizeof(obsTimeStr), "%s", obsClk);
             }
         }
 
@@ -1215,9 +1260,12 @@ static bool fetchWeatherData(WeatherData &outData, char *errBuf, size_t errBufSi
     for (int i = 0; i < outData.precipBlockCount; i++) {
         LocalTimeParts st = utcToLocalParts(outData.precipBlocks[i].startUtc);
         LocalTimeParts en = utcToLocalParts(outData.precipBlocks[i].endUtc);
+        char stLbl[12], enLbl[12];
+        formatClockTime(stLbl, sizeof(stLbl), st.hour, st.minute, gTimeFormat, true);
+        formatClockTime(enLbl, sizeof(enLbl), en.hour, en.minute, gTimeFormat, true);
         int durH = static_cast<int>(lround((outData.precipBlocks[i].endUtc - outData.precipBlocks[i].startUtc) / 3600.0));
-        Serial.printf("  QPF %02dh-%02dh (%dh): %.2f mm\n",
-                      st.hour, en.hour, durH, outData.precipBlocks[i].totalMm);
+        Serial.printf("  QPF %s-%s (%dh): %.2f mm\n",
+                      stLbl, enLbl, durH, outData.precipBlocks[i].totalMm);
     }
     Serial.print("  PoP%:");
     for (int i = 0; i < FORECAST_HOURS; i++) {
@@ -1336,6 +1384,7 @@ static void populateMenuState(MenuViewState &state) {
     state.selectedMain = MENU_ITEM_UNITS;
     state.selectedUnit = static_cast<int>(gActiveUnits);
     state.activeUnits = gActiveUnits;
+    state.activeTimeFormat = gTimeFormat;
     state.selectedLocation = gLocationIndex;
     state.activeLocation = gLocationIndex;
     state.locations = gLocations;
@@ -1359,6 +1408,12 @@ static void webSetupOnUnitsChanged() {
     if (gActiveSetupMenuState) {
         gActiveSetupMenuState->activeUnits = gActiveUnits;
         gActiveSetupMenuState->selectedUnit = static_cast<int>(gActiveUnits);
+    }
+}
+
+static void webSetupOnTimeFormatChanged() {
+    if (gActiveSetupMenuState) {
+        gActiveSetupMenuState->activeTimeFormat = gTimeFormat;
     }
 }
 
@@ -1408,6 +1463,7 @@ static void beginSetupServer(MenuViewState *menuState, bool tryConnectSta, uint3
     cb.locationCount = gLocationCount;
     cb.activeLocationIndex = &gLocationIndex;
     cb.activeUnits = &gActiveUnits;
+    cb.activeTimeFormat = &gTimeFormat;
     cb.refreshIntervalMin = &gRefreshIntervalMin;
     cb.refreshFromNvs = &gRefreshFromNvs;
     cb.wifiSsid = gWifiSsid;
@@ -1415,6 +1471,7 @@ static void beginSetupServer(MenuViewState *menuState, bool tryConnectSta, uint3
     cb.wifiPass = gWifiPass;
     cb.wifiPassSize = sizeof(gWifiPass);
     cb.saveUnits = saveUnitPreference;
+    cb.saveTimeFormat = saveTimeFormatPreference;
     cb.saveRefreshInterval = saveRefreshInterval;
     cb.clearRefreshInterval = clearRefreshInterval;
     cb.saveLocationSlot = saveLocationSlot;
@@ -1425,6 +1482,7 @@ static void beginSetupServer(MenuViewState *menuState, bool tryConnectSta, uint3
     cb.resolveTz = resolveTzAlias;
     cb.authModeName = wifiAuthModeName;
     cb.onUnitsChanged = webSetupOnUnitsChanged;
+    cb.onTimeFormatChanged = webSetupOnTimeFormatChanged;
     cb.onRefreshChanged = webSetupOnRefreshChanged;
     cb.onLocationChanged = webSetupOnLocationChanged;
     cb.onWifiChanged = webSetupOnWifiChanged;
@@ -1509,9 +1567,9 @@ static bool handleWebSetupAction(WebSetupAction act, MenuViewState *menuState,
 
 static void renderHomeView() {
     if (gHomeView == HOME_VIEW_SUMMARY) {
-        renderWeatherSummary(rtcWeatherData, utcToLocalParts, gActiveUnits);
+        renderWeatherSummary(rtcWeatherData, utcToLocalParts, gActiveUnits, gTimeFormat);
     } else {
-        renderWeatherDashboard(rtcWeatherData, utcToLocalParts, gActiveUnits);
+        renderWeatherDashboard(rtcWeatherData, utcToLocalParts, gActiveUnits, gTimeFormat);
     }
 }
 
@@ -1702,6 +1760,7 @@ void setup() {
     Serial.println("=== ESP32-S3 E-Ink Weather Display ===");
 
     gActiveUnits = loadUnitPreference();
+    gTimeFormat = loadTimeFormatPreference();
     loadRefreshInterval();
     loadLocations();
     gLocationIndex = loadLocationIndex(gLocationCount);
@@ -1714,9 +1773,10 @@ void setup() {
     Paint_Clear(WHITE);
 
     esp_sleep_wakeup_cause_t wakeCause = esp_sleep_get_wakeup_cause();
-    Serial.printf("Wake cause: %d | Units: %s | View: %s | Refresh: %dm | Location: [%d] %s | WiFi: %s\n",
+    Serial.printf("Wake cause: %d | Units: %s | Time: %s | View: %s | Refresh: %dm | Location: [%d] %s | WiFi: %s\n",
                   static_cast<int>(wakeCause),
                   (gActiveUnits == UNIT_IMPERIAL) ? "Imperial" : "Metric",
+                  (gTimeFormat == TIME_FORMAT_12H) ? "12h" : "24h",
                   (gHomeView == HOME_VIEW_SUMMARY) ? "Summary" : "Plots",
                   gRefreshIntervalMin,
                   gLocationIndex + 1, activeLoc.label,

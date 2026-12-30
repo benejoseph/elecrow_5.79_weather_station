@@ -281,6 +281,30 @@ static const char *monthName(int m) {
     return months[m];
 }
 
+void formatClockTime(char *outBuf, size_t outSize, int hour24, int minute,
+                     TimeFormat fmt, bool hourOnly) {
+    if (!outBuf || outSize == 0) return;
+    int h = ((hour24 % 24) + 24) % 24;
+    int m = (minute < 0) ? 0 : ((minute > 59) ? 59 : minute);
+
+    if (fmt == TIME_FORMAT_12H) {
+        bool isPm = (h >= 12);
+        int h12 = h % 12;
+        if (h12 == 0) h12 = 12;
+        if (hourOnly) {
+            snprintf(outBuf, outSize, "%d%c", h12, isPm ? 'p' : 'a');
+        } else {
+            snprintf(outBuf, outSize, "%d:%02d %s", h12, m, isPm ? "PM" : "AM");
+        }
+    } else {
+        if (hourOnly) {
+            snprintf(outBuf, outSize, "%02dh", h);
+        } else {
+            snprintf(outBuf, outSize, "%02d:%02d", h, m);
+        }
+    }
+}
+
 static int colCenterX(int idx) {
     return PLOT_LEFT + idx * COL_STEP + COL_STEP / 2;
 }
@@ -345,7 +369,8 @@ static void drawText(int x, int y, const char *str, uint16_t size, uint16_t colo
 // Section renderers
 // =============================================================================
 
-static void drawHeader(const WeatherData &data, LocalTimeCallback toLocal) {
+static void drawHeader(const WeatherData &data, LocalTimeCallback toLocal,
+                       TimeFormat timeFormat) {
     fillRect(0, 0, DISPLAY_W - 1, HEADER_H - 1, BLACK);
 
     char locBuf[64];
@@ -362,22 +387,27 @@ static void drawHeader(const WeatherData &data, LocalTimeCallback toLocal) {
 
     if (data.updatedUtc > 0 && toLocal) {
         LocalTimeParts lt = toLocal(data.updatedUtc);
+        char clkBuf[16];
+        formatClockTime(clkBuf, sizeof(clkBuf), lt.hour, lt.minute, timeFormat);
         char timeBuf[48];
-        snprintf(timeBuf, sizeof(timeBuf), "Updated %s %d  %02d:%02d",
-                 monthName(lt.month), lt.day, lt.hour, lt.minute);
+        snprintf(timeBuf, sizeof(timeBuf), "Updated %s %d  %s",
+                 monthName(lt.month), lt.day, clkBuf);
         drawTextRight(DISPLAY_W - 12, 6, timeBuf, 16, WHITE);
     }
 }
 
-static void drawCurrentPanel(const WeatherData &data, LocalTimeCallback toLocal, UnitSystem units) {
+static void drawCurrentPanel(const WeatherData &data, LocalTimeCallback toLocal,
+                             UnitSystem units, TimeFormat timeFormat) {
     // Vertical separator between left panel and plots
     fillRect(DIVIDER_X, HEADER_H, DIVIDER_X + 1, DISPLAY_H - 1, BLACK);
 
     drawText(14, 34, "CURRENT", 16, BLACK);
     if (data.current.timestampUtc > 0 && toLocal) {
         LocalTimeParts olt = toLocal(data.current.timestampUtc);
-        char obsBuf[16];
-        snprintf(obsBuf, sizeof(obsBuf), "Obs %02d:%02d", olt.hour, olt.minute);
+        char clkBuf[16];
+        formatClockTime(clkBuf, sizeof(clkBuf), olt.hour, olt.minute, timeFormat);
+        char obsBuf[24];
+        snprintf(obsBuf, sizeof(obsBuf), "Obs %s", clkBuf);
         drawTextRight(LEFT_PANEL_W - 14, 34, obsBuf, 16, BLACK);
     }
     fillRect(14, 52, LEFT_PANEL_W - 14, 52, BLACK);
@@ -609,7 +639,7 @@ static void drawTemperaturePlot(const WeatherData &data, UnitSystem units) {
 }
 
 static void drawPrecipitationPlot(const WeatherData &data, LocalTimeCallback toLocal,
-                                  UnitSystem units) {
+                                  UnitSystem units, TimeFormat timeFormat) {
     const int64_t plotStartUtc = data.hourly[0].hourUtc;
     const int64_t plotEndUtc   = plotStartUtc + static_cast<int64_t>(FORECAST_HOURS) * 3600LL;
     const double plotSpanSec   = static_cast<double>(plotEndUtc - plotStartUtc);
@@ -874,7 +904,7 @@ static void drawPrecipitationPlot(const WeatherData &data, LocalTimeCallback toL
         char hLbl[16];
         if (toLocal && data.hourly[i].hourUtc > 0) {
             LocalTimeParts lt = toLocal(data.hourly[i].hourUtc);
-            snprintf(hLbl, sizeof(hLbl), "%02dh", lt.hour);
+            formatClockTime(hLbl, sizeof(hLbl), lt.hour, lt.minute, timeFormat, true);
             drawTextCentered(cx, X_LABEL_Y, hLbl, 16, BLACK);
             if (lt.hour == 0) {
                 fillRect(cx - 12, X_LABEL_Y + 16, cx + 12, X_LABEL_Y + 17, BLACK);
@@ -901,12 +931,12 @@ static void drawPageDotsRight(bool summaryActive) {
 }
 
 void renderWeatherDashboard(const WeatherData &data, LocalTimeCallback toLocal,
-                            UnitSystem units) {
+                            UnitSystem units, TimeFormat timeFormat) {
     Paint_Clear(WHITE);
-    drawHeader(data, toLocal);
-    drawCurrentPanel(data, toLocal, units);
+    drawHeader(data, toLocal, timeFormat);
+    drawCurrentPanel(data, toLocal, units, timeFormat);
     drawTemperaturePlot(data, units);
-    drawPrecipitationPlot(data, toLocal, units);
+    drawPrecipitationPlot(data, toLocal, units, timeFormat);
     drawPageDotsRight(false);
 }
 
@@ -1107,10 +1137,10 @@ static void formatPeriodWind(const ForecastPeriod &fp, UnitSystem units,
 }
 
 void renderWeatherSummary(const WeatherData &data, LocalTimeCallback toLocal,
-                          UnitSystem units) {
+                          UnitSystem units, TimeFormat timeFormat) {
     Paint_Clear(WHITE);
-    drawHeader(data, toLocal);
-    drawCurrentPanel(data, toLocal, units);
+    drawHeader(data, toLocal, timeFormat);
+    drawCurrentPanel(data, toLocal, units, timeFormat);
 
     const int areaLeft = DIVIDER_X + 2;          // 206
     const int rightStripW = 18;                  // reserve strip for vertical page dots

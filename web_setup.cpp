@@ -200,6 +200,18 @@ static void handleRoot() {
     chunk += F("> Imperial (&deg;F, in, mph)</label>"
                "</div><button class=\"btn\" type=\"submit\">Save Units</button></form></div>");
 
+    // Time Format card
+    bool is12h = (gCb.activeTimeFormat && (*gCb.activeTimeFormat == TIME_FORMAT_12H));
+    chunk += F("<div class=\"card\"><h2>Time Format</h2>"
+               "<form method=\"POST\" action=\"/save-time-format\"><div class=\"row\">"
+               "<label class=\"inline-lbl\"><input type=\"radio\" name=\"time_format\" value=\"24\"");
+    if (!is12h) chunk += F(" checked");
+    chunk += F("> 24-hour (15:30)</label>"
+               "<label class=\"inline-lbl\"><input type=\"radio\" name=\"time_format\" value=\"12\"");
+    if (is12h) chunk += F(" checked");
+    chunk += F("> 12-hour (3:30 PM)</label>"
+               "</div><button class=\"btn\" type=\"submit\">Save Time Format</button></form></div>");
+
     // Refresh Interval card
     int curRefreshMin = gCb.refreshIntervalMin ? *gCb.refreshIntervalMin : REFRESH_INTERVAL_MIN;
     if (curRefreshMin < 1) curRefreshMin = 1;
@@ -367,6 +379,21 @@ static void handleSaveUnits() {
     Serial.printf("Web Setup: Units saved -> %s\n", (chosen == UNIT_IMPERIAL) ? "Imperial" : "Metric");
     setBanner((chosen == UNIT_IMPERIAL) ? "Saved Units: Imperial (F, in, mph)."
                                         : "Saved Units: Metric (C, mm, km/h).",
+              false);
+    sendRedirectHome();
+}
+
+static void handleSaveTimeFormat() {
+    notifyActivity();
+    String tf = gServer->arg(F("time_format"));
+    TimeFormat chosen = (tf == F("12")) ? TIME_FORMAT_12H : TIME_FORMAT_24H;
+    if (gCb.activeTimeFormat) *gCb.activeTimeFormat = chosen;
+    if (gCb.saveTimeFormat) gCb.saveTimeFormat(chosen);
+    if (gCb.onTimeFormatChanged) gCb.onTimeFormatChanged();
+    Serial.printf("Web Setup: Time format saved -> %s\n",
+                  (chosen == TIME_FORMAT_12H) ? "12-hour" : "24-hour");
+    setBanner((chosen == TIME_FORMAT_12H) ? "Saved Time Format: 12-hour (AM/PM)."
+                                          : "Saved Time Format: 24-hour.",
               false);
     sendRedirectHome();
 }
@@ -643,6 +670,7 @@ bool startWebSetup(const WebSetupCallbacks &cb, WebSetupInfo &outInfo) {
     gServer = new WebServer(80);
     gServer->on(F("/"), HTTP_GET, handleRoot);
     gServer->on(F("/save-units"), HTTP_POST, handleSaveUnits);
+    gServer->on(F("/save-time-format"), HTTP_POST, handleSaveTimeFormat);
     gServer->on(F("/save-refresh"), HTTP_POST, handleSaveRefresh);
     gServer->on(F("/reset-refresh"), HTTP_POST, handleResetRefresh);
     gServer->on(F("/save-locations"), HTTP_POST, handleSaveLocations);

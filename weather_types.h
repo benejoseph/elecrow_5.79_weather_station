@@ -76,6 +76,11 @@ enum UnitSystem {
     UNIT_IMPERIAL = 1  // Fahrenheit, in, mph
 };
 
+enum TimeFormat {
+    TIME_FORMAT_24H = 0, // 24-hour clock (e.g., 15:30, 00h..23h)
+    TIME_FORMAT_12H = 1  // 12-hour clock (e.g., 3:30 PM, 12a..11p)
+};
+
 enum ScreenId {
     SCREEN_HOME = 0,
     SCREEN_MENU,
@@ -169,6 +174,7 @@ struct MenuViewState {
     int selectedMain;       // 0..MENU_ITEM_COUNT-1
     int selectedUnit;       // UnitSystem being highlighted in Units submenu
     UnitSystem activeUnits; // Currently saved UnitSystem
+    TimeFormat activeTimeFormat; // Currently saved TimeFormat (24h or 12h)
     int selectedLocation;   // 0..locationCount-1 highlighted in Location submenu
     int activeLocation;     // Currently saved location index (0-based)
     const EditableLocation *locations;

@@ -108,6 +108,7 @@ Setup mode is active whenever you enter **Menu → Setup**, and automatically on
 - **When not connected to Wi-Fi:** The device starts an open Wi-Fi access point (`WeatherStation-Setup`, configurable via `SETUP_AP_SSID` in `config.h`) with captive-portal DNS and serves the setup page at `http://192.168.4.1`. Both the AP SSID and URL are shown on the e-ink screen.
 - From the web form you can:
   - Toggle **Units** (`Metric` / `Imperial`)
+  - Toggle **Time Format** (`24-hour` / `12-hour` AM/PM)
   - Override the **Refresh Interval** in minutes (minimum `1` min, max `1440` min) or reset to `config.h` default
   - Edit all **5 Location slots** (label, latitude, longitude, timezone alias or POSIX string), pick the active slot, or reset slots to `config.h` defaults
   - **Scan nearby Wi-Fi networks**, enter/update Wi-Fi SSID & password (stored passwords are never displayed back; saving an SSID immediately attempts to connect and updates the e-ink Setup screen, falling back to the open AP on failure), or clear the SSID to immediately switch to open AP mode
@@ -150,6 +151,7 @@ loc 2 Los Angeles, CA 34.0522 -118.2437 PT
 
 | Command | Description |
 | --- | --- |
+| `time [12 \| 24]` | Show or set clock format (`24`-hour default or `12`-hour AM/PM; aliases: `timefmt`, `clock`) |
 | `refresh [min \| default]` | Show or override the refresh interval in minutes (minimum `1`, max `1440`), or reset to `config.h` default (alias: `interval`) |
 | `show` (or `status`) | Print current Wi-Fi, active location, and refresh interval status (password is never shown) |
 | `help` | Print command help |
