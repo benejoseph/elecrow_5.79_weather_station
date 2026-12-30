@@ -13,7 +13,7 @@ An Arduino firmware sketch for the **Elecrow CrowPanel 5.79" E-Paper (ESP32-S3)*
   - Switch between **Metric** (`°C`, `mm`, `km/h`) and **Imperial** (`°F`, `in`, `mph`).
   - Switch between up to **5 configured U.S. locations** (only the active location is fetched).
   - Settings persist across deep sleep and power loss in ESP32 NVS (`Preferences`).
-- **USB Serial Setup (115200 baud):** Configure Wi-Fi credentials (never hardcoded in source) and customize all 5 location slots over USB serial.
+- **Web & USB Serial Setup:** Configure Wi-Fi credentials (never hardcoded in source), units, and all 5 location slots either from a browser web form (served on the local IP when connected, or via an open `WeatherStation-Setup` AP at `http://192.168.4.1` when offline) or over USB serial (`115200` baud).
 - **Deep Sleep & RTC Caching:** Wakes every `REFRESH_INTERVAL_MIN` minutes (default `30`), caches weather data and gridpoint metadata in RTC memory, and wakes immediately on Menu or Rocker button press.
 
 ## Hardware & Pinout
@@ -66,9 +66,11 @@ Other settings you can review in `config.h`:
   3. `Chicago, IL`
   4. `San Francisco, CA`
   5. `Phoenix, AZ`
+- `SETUP_AP_SSID` — Open Wi-Fi access point name hosted during Setup mode when the device is not connected to a Wi-Fi network (default `"WeatherStation-Setup"`).
 - `TIMEZONE_POSIX` — Fallback POSIX timezone string if a location does not specify one.
-- `REFRESH_INTERVAL_MIN` — Wake/refresh interval in minutes (default `30`).
-- `MENU_TIMEOUT_MS` — Inactivity timeout for menus and Serial Setup (default `120000` ms / 2 minutes).
+- `REFRESH_INTERVAL_MIN` — Default wake/refresh interval in minutes (default `30`, overridable via Web Setup or Serial with a hard-coded minimum of `1` minute).
+- `MENU_TIMEOUT_MS` — Inactivity timeout for standard menus (default `120000` ms / 2 minutes).
+- `SETUP_TIMEOUT_MS` — Inactivity timeout while in Setup mode (default `300000` ms / 5 minutes).
 
 ## Building & Flashing
 
@@ -96,9 +98,24 @@ arduino-cli compile --fqbn esp32:esp32:esp32s3 .
   - Press **Menu** (`GPIO 2`) or **Rocker Press** (`GPIO 5`) to confirm.
   - Press **Exit** (`GPIO 1`) to go back or return to Home.
 
-## USB Serial Setup (115200 baud)
+## Web Setup & USB Serial Setup
 
-Serial Setup is active whenever you enter **Menu → Setup**, and automatically on boot when Wi-Fi is unconfigured or fails to connect. The 2-minute inactivity timer resets each time a valid command executes.
+Setup mode is active whenever you enter **Menu → Setup**, and automatically on boot when Wi-Fi is unconfigured or fails to connect. The 5-minute inactivity timer resets on every web request or valid serial command.
+
+### Web Setup Form (Browser)
+
+- **When already connected to Wi-Fi:** The device starts an HTTP server on its local IP and displays the URL (e.g., `http://192.168.1.50`) on the e-ink Setup screen. Open that URL from any browser on the same network.
+- **When not connected to Wi-Fi:** The device starts an open Wi-Fi access point (`WeatherStation-Setup`, configurable via `SETUP_AP_SSID` in `config.h`) with captive-portal DNS and serves the setup page at `http://192.168.4.1`. Both the AP SSID and URL are shown on the e-ink screen.
+- From the web form you can:
+  - Toggle **Units** (`Metric` / `Imperial`)
+  - Override the **Refresh Interval** in minutes (minimum `1` min, max `1440` min) or reset to `config.h` default
+  - Edit all **5 Location slots** (label, latitude, longitude, timezone alias or POSIX string), pick the active slot, or reset slots to `config.h` defaults
+  - **Scan nearby Wi-Fi networks**, enter/update Wi-Fi SSID & password (stored passwords are never displayed back; saving an SSID immediately attempts to connect and updates the e-ink Setup screen, falling back to the open AP on failure), or clear the SSID to immediately switch to open AP mode
+  - Click **Done & Refresh Display** to exit Setup mode and immediately apply changes
+
+### USB Serial Setup (115200 baud)
+
+USB Serial commands remain active alongside the web server:
 
 ### Wi-Fi Commands
 
@@ -133,7 +150,8 @@ loc 2 Los Angeles, CA 34.0522 -118.2437 PT
 
 | Command | Description |
 | --- | --- |
-| `show` (or `status`) | Print current Wi-Fi and active location status (password is never shown) |
+| `refresh [min \| default]` | Show or override the refresh interval in minutes (minimum `1`, max `1440`), or reset to `config.h` default (alias: `interval`) |
+| `show` (or `status`) | Print current Wi-Fi, active location, and refresh interval status (password is never shown) |
 | `help` | Print command help |
 | `exit` (or `quit`) | Exit Serial Setup |
 
@@ -162,6 +180,7 @@ elecrow_5.79_weather_station/
 ├── weather_types.h                    # Shared data structures and enums
 ├── weather_json.h / .cpp              # ArduinoJson v7 parsers for api.weather.gov
 ├── weather_render.h / .cpp            # 792×272 B/W dashboard, summary, plots & menu renderer
+├── web_setup.h / .cpp                 # Built-in ESP32 WebServer + SoftAP setup portal
 ├── EPD.h / .cpp                       # Vendor e-ink display driver
 ├── EPD_Init.h / .cpp                  # Vendor SSD1683 initialization sequences
 ├── EPDfont.h                          # Bitmap font tables

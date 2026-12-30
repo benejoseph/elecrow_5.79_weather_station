@@ -502,6 +502,9 @@ int main() {
     ms.lastIp = "192.168.1.100";
     ms.timeZone = "America/Los_Angeles";
     ms.refreshIntervalMin = 30;
+    ms.setupApMode = false;
+    ms.setupApSsid = "";
+    ms.setupWebUrl = "http://192.168.1.100";
 
     renderMainMenu(ms, data);
     savePbm("preview_menu_setup.pgm");
@@ -514,6 +517,12 @@ int main() {
 
     renderSetupScreen(ms);
     savePbm("preview_setup.pgm");
+
+    ms.setupApMode = true;
+    ms.setupApSsid = "WeatherStation-Setup";
+    ms.setupWebUrl = "http://192.168.4.1";
+    renderSetupScreen(ms);
+    savePbm("preview_setup_ap.pgm");
 
     renderStatusScreen("Updating Location", "Fetching weather for Chicago, IL...");
     savePbm("preview_loading.pgm");

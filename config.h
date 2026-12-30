@@ -8,7 +8,11 @@
 // =============================================================================
 
 // WiFi credentials are stored in non-volatile storage (NVS) and configured
-// over USB Serial (115200 baud) via Menu -> WiFi (or automatically when WiFi fails).
+// via the Web Setup form or USB Serial (115200 baud) in Menu -> Setup
+// (or automatically when WiFi is unconfigured / fails to connect).
+
+// Open WiFi access point SSID created when Setup runs without a network connection
+#define SETUP_AP_SSID       "WeatherStation-Setup"
 
 // Up to MAX_LOCATIONS (5) US locations selectable from the Location menu
 // Format: { "City, ST", latitude, longitude, "POSIX_TZ" }
@@ -52,5 +56,7 @@ static const int CONFIGURED_LOCATION_COUNT =
 
 // Auto-return to Home weather screen and deep-sleep after inactivity in menus
 #define MENU_TIMEOUT_MS      120000
+// Longer inactivity timeout while in Setup mode (Web + Serial setup, 5 minutes)
+#define SETUP_TIMEOUT_MS     300000
 
 #endif // WEATHER_CONFIG_H

@@ -12,6 +12,7 @@
 #include "weather_json.h"
 #include "weather_render.h"
 #include "weather_types.h"
+#include "web_setup.h"
 
 // Give loopTask a roomy 16 KB stack for WiFiClientSecure (mbedTLS) + HTTPClient + ArduinoJson
 SET_LOOP_TASK_STACK_SIZE(16 * 1024);
@@ -39,6 +40,13 @@ RTC_DATA_ATTR static char rtcLastIp[24] = "";
 static UnitSystem gActiveUnits = UNIT_METRIC;
 static int gLocationIndex = 0;
 static HomeView gHomeView = HOME_VIEW_SUMMARY;
+
+// Hard-coded refresh interval bounds (minutes)
+static const int MIN_REFRESH_INTERVAL_MIN = 1;
+static const int MAX_REFRESH_INTERVAL_MIN = 1440;
+static int gRefreshIntervalMin = (REFRESH_INTERVAL_MIN < MIN_REFRESH_INTERVAL_MIN)
+    ? MIN_REFRESH_INTERVAL_MIN : REFRESH_INTERVAL_MIN;
+static bool gRefreshFromNvs = false;
 
 // Active WiFi credentials (loaded from NVS)
 static char gWifiSsid[65] = "";
@@ -207,6 +215,59 @@ static void saveUnitPreference(UnitSystem units) {
         prefs.putBool("imperial", (units == UNIT_IMPERIAL));
         prefs.end();
     }
+}
+
+static int clampRefreshInterval(int minutes) {
+    if (minutes < MIN_REFRESH_INTERVAL_MIN) return MIN_REFRESH_INTERVAL_MIN;
+    if (minutes > MAX_REFRESH_INTERVAL_MIN) return MAX_REFRESH_INTERVAL_MIN;
+    return minutes;
+}
+
+static void loadRefreshInterval() {
+    gRefreshIntervalMin = clampRefreshInterval(REFRESH_INTERVAL_MIN);
+    gRefreshFromNvs = false;
+
+    Preferences prefs;
+    if (prefs.begin("weather", true)) {
+        if (prefs.getBool("ref_custom", false)) {
+            int stored = prefs.getInt("ref_min", gRefreshIntervalMin);
+            gRefreshIntervalMin = clampRefreshInterval(stored);
+            gRefreshFromNvs = true;
+        }
+        prefs.end();
+    }
+}
+
+static void updateCachedRefreshSchedule() {
+    if (rtcDataMagic == RTC_CACHE_MAGIC && rtcWeatherData.updatedUtc > 0) {
+        rtcNextRefreshUtc = rtcWeatherData.updatedUtc +
+                            static_cast<int64_t>(gRefreshIntervalMin) * 60LL;
+    }
+}
+
+static void saveRefreshInterval(int minutes) {
+    int clamped = clampRefreshInterval(minutes);
+    gRefreshIntervalMin = clamped;
+    gRefreshFromNvs = true;
+
+    Preferences prefs;
+    if (prefs.begin("weather", false)) {
+        prefs.putBool("ref_custom", true);
+        prefs.putInt("ref_min", clamped);
+        prefs.end();
+    }
+    updateCachedRefreshSchedule();
+}
+
+static void clearRefreshInterval() {
+    Preferences prefs;
+    if (prefs.begin("weather", false)) {
+        prefs.remove("ref_custom");
+        prefs.remove("ref_min");
+        prefs.end();
+    }
+    loadRefreshInterval();
+    updateCachedRefreshSchedule();
 }
 
 static int loadLocationIndex(int count) {
@@ -398,6 +459,7 @@ static bool connectWiFi() {
     }
 
     Serial.printf("Connecting to WiFi: %s\n", gWifiSsid);
+    WiFi.setAutoReconnect(false);
     WiFi.disconnect(false);
     WiFi.mode(WIFI_STA);
     WiFi.setSleep(false);
@@ -418,6 +480,9 @@ static bool connectWiFi() {
         return true;
     }
 
+    // Stop background STA reconnect attempts so subsequent WiFi scans work cleanly
+    WiFi.setAutoReconnect(false);
+    WiFi.disconnect(false);
     Serial.println("ERROR: WiFi connection timed out");
     return false;
 }
@@ -463,7 +528,8 @@ static void printSerialWifiHelp() {
     Serial.println("  clearlocs       Reset all location slots to config.h defaults");
     Serial.println();
     Serial.println("General:");
-    Serial.println("  show            Show active WiFi and location summary");
+    Serial.println("  refresh [min]   Show or set refresh interval in minutes (min: 1, or 'refresh default')");
+    Serial.println("  show            Show active WiFi, location, and refresh summary");
     Serial.println("  exit            Exit Setup mode");
     Serial.println("  help            Show this help");
     Serial.println("==============================================");
@@ -494,6 +560,8 @@ static void printSerialWifiStatus() {
     const EditableLocation &loc = getActiveLocation();
     Serial.printf("Active Location: [%d] %s (%.4f, %.4f, %s)\n",
                   gLocationIndex + 1, loc.label, loc.lat, loc.lon, loc.tzPosix);
+    Serial.printf("Refresh Interval: %d min [%s]\n",
+                  gRefreshIntervalMin, gRefreshFromNvs ? "NVS" : "default");
 }
 
 static const char *resolveTzAlias(const char *tzArg) {
@@ -651,10 +719,7 @@ static bool parseLocCommand(const char *arg, int *outSlot1Based, char *outLabel,
 
 static void runSerialWifiScan() {
     Serial.println("Scanning WiFi networks...");
-    WiFi.mode(WIFI_STA);
-    WiFi.disconnect(false);
-    delay(100);
-    int n = WiFi.scanNetworks(false, false);
+    int n = scanWifiNetworksSafe();
     if (n < 0) {
         Serial.printf("Scan failed (error %d)\n", n);
         return;
@@ -844,6 +909,35 @@ static bool handleSerialWifiCommand(const char *rawLine, MenuViewState *menuStat
         Serial.println("Cleared NVS location overrides. Reverted to config.h defaults.");
         printSerialLocations();
         return true;
+    } else if (strcmp(cmd, "refresh") == 0 || strcmp(cmd, "interval") == 0) {
+        if (arg[0] == '\0') {
+            Serial.printf("Refresh Interval: %d min [%s] (config.h default: %d min, min: %d, max: %d)\n",
+                          gRefreshIntervalMin,
+                          gRefreshFromNvs ? "NVS" : "default",
+                          clampRefreshInterval(REFRESH_INTERVAL_MIN),
+                          MIN_REFRESH_INTERVAL_MIN,
+                          MAX_REFRESH_INTERVAL_MIN);
+            return true;
+        }
+        if (strcasecmp(arg, "default") == 0 || strcasecmp(arg, "reset") == 0) {
+            clearRefreshInterval();
+            if (menuState) menuState->refreshIntervalMin = gRefreshIntervalMin;
+            Serial.printf("Refresh interval reset to config.h default (%d min).\n", gRefreshIntervalMin);
+            return true;
+        }
+        char *endPtr = nullptr;
+        long mins = strtol(arg, &endPtr, 10);
+        if (!endPtr || endPtr == arg || *endPtr != '\0' ||
+            mins < MIN_REFRESH_INTERVAL_MIN || mins > MAX_REFRESH_INTERVAL_MIN) {
+            Serial.printf("Usage: refresh <%d-%d>  (in minutes, minimum %d min, or 'refresh default')\n",
+                          MIN_REFRESH_INTERVAL_MIN, MAX_REFRESH_INTERVAL_MIN, MIN_REFRESH_INTERVAL_MIN);
+            return false;
+        }
+        saveRefreshInterval(static_cast<int>(mins));
+        if (menuState) menuState->refreshIntervalMin = gRefreshIntervalMin;
+        Serial.printf("Refresh interval saved to NVS: %d minute%s.\n",
+                      gRefreshIntervalMin, (gRefreshIntervalMin == 1) ? "" : "s");
+        return true;
     } else if (strcmp(cmd, "exit") == 0 || strcmp(cmd, "quit") == 0) {
         if (outExit) *outExit = true;
         Serial.println("Exiting Setup.");
@@ -855,6 +949,8 @@ static bool handleSerialWifiCommand(const char *rawLine, MenuViewState *menuStat
 }
 
 static void disconnectWiFi() {
+    stopWebSetup();
+    WiFi.softAPdisconnect(true);
     WiFi.disconnect(true);
     WiFi.mode(WIFI_OFF);
 }
@@ -1200,7 +1296,7 @@ static uint64_t remainingSleepSeconds() {
         if (rem >= 10) return static_cast<uint64_t>(rem);
         return 10;
     }
-    return static_cast<uint64_t>(REFRESH_INTERVAL_MIN) * 60ULL;
+    return static_cast<uint64_t>(gRefreshIntervalMin) * 60ULL;
 }
 
 // =============================================================================
@@ -1221,7 +1317,166 @@ static void populateMenuState(MenuViewState &state) {
     state.ssid = gWifiSsid;
     state.lastIp = rtcLastIp;
     state.timeZone = getActiveTzPosix();
-    state.refreshIntervalMin = REFRESH_INTERVAL_MIN;
+    state.refreshIntervalMin = gRefreshIntervalMin;
+    state.setupApMode = false;
+    state.setupApSsid = "";
+    state.setupWebUrl = "";
+}
+
+static WebSetupInfo gWebSetupInfo = {};
+static MenuViewState *gActiveSetupMenuState = nullptr;
+static uint32_t *gActiveSetupTimerMs = nullptr;
+
+static void webSetupOnUnitsChanged() {
+    if (gActiveSetupMenuState) {
+        gActiveSetupMenuState->activeUnits = gActiveUnits;
+        gActiveSetupMenuState->selectedUnit = static_cast<int>(gActiveUnits);
+    }
+}
+
+static void webSetupOnRefreshChanged() {
+    if (gActiveSetupMenuState) {
+        gActiveSetupMenuState->refreshIntervalMin = gRefreshIntervalMin;
+    }
+}
+
+static void webSetupOnLocationChanged() {
+    rtcCacheMagic = 0;
+    rtcDataMagic = 0;
+    if (gActiveSetupMenuState) {
+        const EditableLocation &cfg = getActiveLocation();
+        gActiveSetupMenuState->activeLocation = gLocationIndex;
+        gActiveSetupMenuState->selectedLocation = gLocationIndex;
+        gActiveSetupMenuState->lat = cfg.lat;
+        gActiveSetupMenuState->lon = cfg.lon;
+        gActiveSetupMenuState->timeZone = getActiveTzPosix();
+    }
+}
+
+static void webSetupOnWifiChanged() {
+    gWifiChangedInSession = true;
+}
+
+static void webSetupOnActivity() {
+    if (gActiveSetupTimerMs) {
+        *gActiveSetupTimerMs = millis();
+    }
+}
+
+static void beginSetupServer(MenuViewState *menuState, bool tryConnectSta, uint32_t *timerMs) {
+    if (tryConnectSta && WiFi.status() != WL_CONNECTED && gWifiSsid[0] != '\0') {
+        char msg[64];
+        snprintf(msg, sizeof(msg), "Connecting to %s...", gWifiSsid);
+        renderStatusScreen("Starting Setup", msg);
+        flushDisplayBuffer();
+        connectWiFi();
+    }
+
+    gActiveSetupMenuState = menuState;
+    gActiveSetupTimerMs = timerMs;
+
+    WebSetupCallbacks cb = {};
+    cb.locations = gLocations;
+    cb.locationCount = gLocationCount;
+    cb.activeLocationIndex = &gLocationIndex;
+    cb.activeUnits = &gActiveUnits;
+    cb.refreshIntervalMin = &gRefreshIntervalMin;
+    cb.refreshFromNvs = &gRefreshFromNvs;
+    cb.wifiSsid = gWifiSsid;
+    cb.wifiSsidSize = sizeof(gWifiSsid);
+    cb.wifiPass = gWifiPass;
+    cb.wifiPassSize = sizeof(gWifiPass);
+    cb.saveUnits = saveUnitPreference;
+    cb.saveRefreshInterval = saveRefreshInterval;
+    cb.clearRefreshInterval = clearRefreshInterval;
+    cb.saveLocationSlot = saveLocationSlot;
+    cb.saveLocationIndex = saveLocationIndex;
+    cb.clearLocations = clearLocationOverrides;
+    cb.saveWifi = saveWifiCredentials;
+    cb.clearWifi = clearWifiCredentials;
+    cb.resolveTz = resolveTzAlias;
+    cb.authModeName = wifiAuthModeName;
+    cb.onUnitsChanged = webSetupOnUnitsChanged;
+    cb.onRefreshChanged = webSetupOnRefreshChanged;
+    cb.onLocationChanged = webSetupOnLocationChanged;
+    cb.onWifiChanged = webSetupOnWifiChanged;
+    cb.onActivity = webSetupOnActivity;
+
+    startWebSetup(cb, gWebSetupInfo);
+    if (menuState) {
+        menuState->setupApMode = gWebSetupInfo.apMode;
+        menuState->setupApSsid = gWebSetupInfo.apSsid;
+        menuState->setupWebUrl = gWebSetupInfo.url;
+        menuState->lastIp = rtcLastIp;
+    }
+}
+
+static void endSetupServer(MenuViewState *menuState) {
+    stopWebSetup();
+    memset(&gWebSetupInfo, 0, sizeof(gWebSetupInfo));
+    gActiveSetupMenuState = nullptr;
+    gActiveSetupTimerMs = nullptr;
+    if (menuState) {
+        menuState->setupApMode = false;
+        menuState->setupApSsid = "";
+        menuState->setupWebUrl = "";
+    }
+}
+
+// Processes deferred Web Setup actions (connect WiFi, switch to AP, exit).
+// Returns true if Setup mode should exit now.
+static bool handleWebSetupAction(WebSetupAction act, MenuViewState *menuState,
+                                 uint32_t *timerMs, bool *outWifiReady) {
+    if (act == WEB_ACTION_NONE) return false;
+    if (act == WEB_ACTION_EXIT) return true;
+
+    if (act == WEB_ACTION_CONNECT_WIFI) {
+        endSetupServer(menuState);
+        char msg[64];
+        snprintf(msg, sizeof(msg), "Connecting to %s...", gWifiSsid);
+        renderStatusScreen("Connecting to WiFi", msg);
+        flushDisplayBuffer();
+
+        bool ok = connectWiFi();
+        if (outWifiReady) *outWifiReady = ok;
+
+        beginSetupServer(menuState, false, timerMs);
+        char banner[128];
+        if (ok) {
+            snprintf(banner, sizeof(banner), "Connected to '%s' (%s).", gWifiSsid, rtcLastIp);
+            setWebSetupBanner(banner, false);
+        } else {
+            snprintf(banner, sizeof(banner),
+                     "Could not connect to '%s'. Check SSID/password and try again.", gWifiSsid);
+            setWebSetupBanner(banner, true);
+        }
+        if (menuState) {
+            renderSetupScreen(*menuState);
+            flushDisplayBuffer();
+        }
+        if (timerMs) *timerMs = millis();
+        return false;
+    }
+
+    if (act == WEB_ACTION_SWITCH_AP) {
+        endSetupServer(menuState);
+        WiFi.disconnect(true);
+        WiFi.mode(WIFI_OFF);
+        delay(100);
+        rtcLastIp[0] = '\0';
+        if (outWifiReady) *outWifiReady = false;
+
+        beginSetupServer(menuState, false, timerMs);
+        setWebSetupBanner("Cleared saved Wi-Fi credentials. Running in Setup AP mode.", false);
+        if (menuState) {
+            renderSetupScreen(*menuState);
+            flushDisplayBuffer();
+        }
+        if (timerMs) *timerMs = millis();
+        return false;
+    }
+
+    return false;
 }
 
 static void renderHomeView() {
@@ -1266,19 +1521,33 @@ static void runMenuLoop() {
 
     uint32_t lastActivityMs = millis();
 
-    while (millis() - lastActivityMs < MENU_TIMEOUT_MS) {
-        // Allow USB Serial Setup commands whenever inside the Setup screen
+    while (millis() - lastActivityMs <
+           ((currentScreen == SCREEN_SETUP) ? SETUP_TIMEOUT_MS : MENU_TIMEOUT_MS)) {
+        // Allow both Web Setup and USB Serial Setup commands inside the Setup screen
         if (currentScreen == SCREEN_SETUP) {
+            WebSetupAction webAct = pollWebSetup();
+            if (handleWebSetupAction(webAct, &state, &lastActivityMs, nullptr)) {
+                endSetupServer(&state);
+                break; // Exit Menu loop directly so Home refreshes immediately
+            }
+
             char lineBuf[128];
             if (pollSerialLine(lineBuf, sizeof(lineBuf))) {
                 bool exitSetup = false;
                 bool redrawSetup = false;
-                bool dummyConn = false;
-                bool validCmd = handleSerialWifiCommand(lineBuf, &state, &exitSetup, &redrawSetup, &dummyConn);
+                bool connectedNow = false;
+                bool validCmd = handleSerialWifiCommand(lineBuf, &state, &exitSetup, &redrawSetup, &connectedNow);
                 if (validCmd) {
                     lastActivityMs = millis();
                 }
+                if (connectedNow) {
+                    // Restart Web Setup on the newly connected STA IP
+                    endSetupServer(&state);
+                    beginSetupServer(&state, false, &lastActivityMs);
+                    redrawSetup = true;
+                }
                 if (exitSetup) {
+                    endSetupServer(&state);
                     currentScreen = SCREEN_MENU;
                     renderScreen(currentScreen, state);
                     lastActivityMs = millis();
@@ -1317,6 +1586,7 @@ static void runMenuLoop() {
                     currentScreen = SCREEN_LOCATION;
                 } else if (state.selectedMain == MENU_ITEM_SETUP) {
                     currentScreen = SCREEN_SETUP;
+                    beginSetupServer(&state, true, &lastActivityMs);
                     printSerialWifiHelp();
                     printSerialWifiStatus();
                 }
@@ -1376,8 +1646,9 @@ static void runMenuLoop() {
                 needsRedraw = true;
             }
         } else {
-            // WiFi info submenu: Exit goes back to Menu
+            // Setup submenu: Exit goes back to Menu and stops Web Setup
             if (ev == BTN_EXIT || ev == BTN_MENU || ev == BTN_PRESS) {
+                endSetupServer(&state);
                 currentScreen = SCREEN_MENU;
                 needsRedraw = true;
             }
@@ -1388,6 +1659,8 @@ static void runMenuLoop() {
             lastActivityMs = millis(); // reset timeout after slow e-ink draw completes
         }
     }
+
+    endSetupServer(&state);
 }
 
 // =============================================================================
@@ -1401,6 +1674,7 @@ void setup() {
     Serial.println("=== ESP32-S3 E-Ink Weather Display ===");
 
     gActiveUnits = loadUnitPreference();
+    loadRefreshInterval();
     loadLocations();
     gLocationIndex = loadLocationIndex(gLocationCount);
     gHomeView = loadHomeView();
@@ -1412,10 +1686,11 @@ void setup() {
     Paint_Clear(WHITE);
 
     esp_sleep_wakeup_cause_t wakeCause = esp_sleep_get_wakeup_cause();
-    Serial.printf("Wake cause: %d | Units: %s | View: %s | Location: [%d] %s | WiFi: %s\n",
+    Serial.printf("Wake cause: %d | Units: %s | View: %s | Refresh: %dm | Location: [%d] %s | WiFi: %s\n",
                   static_cast<int>(wakeCause),
                   (gActiveUnits == UNIT_IMPERIAL) ? "Imperial" : "Metric",
                   (gHomeView == HOME_VIEW_SUMMARY) ? "Summary" : "Plots",
+                  gRefreshIntervalMin,
                   gLocationIndex + 1, activeLoc.label,
                   gWifiSsid[0] ? gWifiSsid : "(not set)");
 
@@ -1457,25 +1732,31 @@ void setup() {
 
     bool wifiReady = connectWiFi();
     if (!wifiReady) {
-        char hintBuf[128];
-        snprintf(hintBuf, sizeof(hintBuf),
-                 "Connect USB Serial (115200) and type 'help' to configure WiFi. Retrying in %d min.",
-                 REFRESH_INTERVAL_MIN);
-        renderErrorScreen("WiFi Setup / Failed",
-                          "Could not connect to the configured WiFi network.",
-                          hintBuf);
+        initButtons();
+        MenuViewState bootSetupState;
+        populateMenuState(bootSetupState);
+
+        uint32_t waitStart = millis();
+        beginSetupServer(&bootSetupState, false, &waitStart);
+        renderSetupScreen(bootSetupState);
         flushDisplayBuffer();
 
-        // Wait briefly for Serial WiFi configuration commands before going to sleep
+        // Wait for Web Setup or Serial Setup commands before going to sleep
         printSerialWifiHelp();
         printSerialWifiStatus();
-        uint32_t waitStart = millis();
-        while (millis() - waitStart < MENU_TIMEOUT_MS) {
+        waitStart = millis();
+        while (millis() - waitStart < SETUP_TIMEOUT_MS) {
+            WebSetupAction webAct = pollWebSetup();
+            if (handleWebSetupAction(webAct, &bootSetupState, &waitStart, &wifiReady)) {
+                break;
+            }
+
             char lineBuf[128];
             if (pollSerialLine(lineBuf, sizeof(lineBuf))) {
                 bool exitSetup = false;
                 bool connectedNow = false;
-                bool validCmd = handleSerialWifiCommand(lineBuf, nullptr, &exitSetup, nullptr, &connectedNow);
+                bool redrawSetup = false;
+                bool validCmd = handleSerialWifiCommand(lineBuf, &bootSetupState, &exitSetup, &redrawSetup, &connectedNow);
                 if (validCmd) {
                     waitStart = millis();
                 }
@@ -1486,13 +1767,31 @@ void setup() {
                 if (exitSetup) {
                     break;
                 }
+                if (redrawSetup) {
+                    renderSetupScreen(bootSetupState);
+                    flushDisplayBuffer();
+                    waitStart = millis();
+                }
+            }
+
+            if (pollButtonEvent() == BTN_EXIT) {
+                break;
             }
             delay(20);
+        }
+
+        endSetupServer(&bootSetupState);
+        if (!wifiReady && gWifiChangedInSession && gWifiSsid[0] != '\0') {
+            char msg[64];
+            snprintf(msg, sizeof(msg), "Connecting to %s...", gWifiSsid);
+            renderStatusScreen("Connecting to WiFi", msg);
+            flushDisplayBuffer();
+            wifiReady = connectWiFi();
         }
     }
 
     if (!wifiReady) {
-        enterDeepSleep(static_cast<uint64_t>(REFRESH_INTERVAL_MIN) * 60ULL);
+        enterDeepSleep(static_cast<uint64_t>(gRefreshIntervalMin) * 60ULL);
         return;
     }
 
@@ -1500,7 +1799,7 @@ void setup() {
     if (fetchWeatherData(rtcWeatherData, errBuf, sizeof(errBuf))) {
         rtcDataMagic = RTC_CACHE_MAGIC;
         rtcNextRefreshUtc = rtcWeatherData.updatedUtc +
-                            static_cast<int64_t>(REFRESH_INTERVAL_MIN) * 60LL;
+                            static_cast<int64_t>(gRefreshIntervalMin) * 60LL;
         renderHomeView();
     } else {
         Serial.printf("ERROR: %s\n", errBuf);
@@ -1510,7 +1809,7 @@ void setup() {
     }
 
     flushDisplayBuffer();
-    enterDeepSleep(static_cast<uint64_t>(REFRESH_INTERVAL_MIN) * 60ULL);
+    enterDeepSleep(static_cast<uint64_t>(gRefreshIntervalMin) * 60ULL);
 }
 
 void loop() {

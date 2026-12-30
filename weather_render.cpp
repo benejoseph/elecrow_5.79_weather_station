@@ -1457,32 +1457,50 @@ void renderStatusScreen(const char *title, const char *detail) {
 
 void renderSetupScreen(const MenuViewState &state) {
     Paint_Clear(WHITE);
-    drawMenuHeader("Menu > Setup", "Serial Setup Active   Exit: Back");
-    drawRectOutline(28, 46, DISPLAY_W - 29, DISPLAY_H - 18, BLACK);
-    drawRectOutline(29, 47, DISPLAY_W - 30, DISPLAY_H - 19, BLACK);
+    drawMenuHeader("Menu > Setup", "Web + Serial Setup   Exit: Back");
+    drawRectOutline(28, 42, DISPLAY_W - 29, DISPLAY_H - 14, BLACK);
+    drawRectOutline(29, 43, DISPLAY_W - 30, DISPLAY_H - 15, BLACK);
 
     char buf[80];
-    drawInfoRow(62, "WiFi (SSID)", (state.ssid && state.ssid[0]) ? state.ssid : "(not set)");
+    if (state.setupApMode) {
+        drawInfoRow(56, "Setup WiFi (Open)",
+                    (state.setupApSsid && state.setupApSsid[0]) ? state.setupApSsid : "WeatherStation-Setup");
+        drawInfoRow(88, "Web Setup URL",
+                    (state.setupWebUrl && state.setupWebUrl[0]) ? state.setupWebUrl : "http://192.168.4.1");
+    } else {
+        drawInfoRow(56, "WiFi (Connected)",
+                    (state.ssid && state.ssid[0]) ? state.ssid : "(not set)");
+        const char *urlVal = (state.setupWebUrl && state.setupWebUrl[0])
+            ? state.setupWebUrl
+            : ((state.lastIp && state.lastIp[0]) ? state.lastIp : "--");
+        drawInfoRow(88, "Web Setup URL", urlVal);
+    }
 
     if (state.locations && state.locationCount > 0 &&
         state.activeLocation >= 0 && state.activeLocation < state.locationCount) {
-        snprintf(buf, sizeof(buf), "[%d] %s",
+        snprintf(buf, sizeof(buf), "[%d] %s (%s)",
                  state.activeLocation + 1,
-                 state.locations[state.activeLocation].label);
+                 state.locations[state.activeLocation].label,
+                 (state.activeUnits == UNIT_IMPERIAL) ? "Imperial" : "Metric");
     } else {
         snprintf(buf, sizeof(buf), "--");
     }
-    drawInfoRow(96, "Active Location", buf);
+    drawInfoRow(120, "Active Location", buf);
 
-    drawInfoRow(130, "Last IP Address", (state.lastIp && state.lastIp[0]) ? state.lastIp : "--");
-
-    drawTextCentered(DISPLAY_W / 2, 168,
-                     "Connect USB Serial (115200 baud) and type 'help'", 16, BLACK);
-    drawTextCentered(DISPLAY_W / 2, 196,
+    if (state.setupApMode) {
+        drawTextCentered(DISPLAY_W / 2, 156,
+                         "1. Join open WiFi above, then open URL in browser", 16, BLACK);
+    } else {
+        drawTextCentered(DISPLAY_W / 2, 156,
+                         "Open URL above in a browser on this WiFi network", 16, BLACK);
+    }
+    drawTextCentered(DISPLAY_W / 2, 184,
+                     "Or connect USB Serial (115200 baud) and type 'help'", 12, BLACK);
+    drawTextCentered(DISPLAY_W / 2, 204,
                      "WiFi: scan | ssid <name> | pass <pw> | connect | show | clear", 12, BLACK);
-    drawTextCentered(DISPLAY_W / 2, 214,
+    drawTextCentered(DISPLAY_W / 2, 222,
                      "Loc:  locs | use <1-5> | loc <1-5> <City, ST> <lat> <lon> [tz]", 12, BLACK);
-    drawTextCentered(DISPLAY_W / 2, 232,
+    drawTextCentered(DISPLAY_W / 2, 238,
                      "Ex:   loc 2 Los Angeles, CA 34.0522 -118.2437 PT (tz: PT/MT/AZ/CT/ET)", 12, BLACK);
 }
 

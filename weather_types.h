@@ -179,6 +179,9 @@ struct MenuViewState {
     const char *lastIp;
     const char *timeZone;
     int refreshIntervalMin;
+    bool setupApMode;        // true when Setup is hosting an open SoftAP
+    const char *setupApSsid; // SoftAP SSID when setupApMode is true
+    const char *setupWebUrl; // e.g. "http://192.168.4.1" or "http://192.168.1.50"
 };
 
 #endif // WEATHER_TYPES_H
