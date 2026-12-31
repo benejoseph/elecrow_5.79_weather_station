@@ -92,7 +92,7 @@ arduino-cli compile --fqbn esp32:esp32:esp32s3 .
 
 - **On Home:**
   - Press **Rocker** (`GPIO 4`, `5`, or `6`) to toggle between **Summary** and **Plots** views (no Wi-Fi fetch).
-  - Press **Menu** (`GPIO 2`) to open the main menu (`Units`, `Location`, `Setup`).
+  - Press **Menu** (`GPIO 2`) to open the main menu (`Time`, `Units`, `Location`, `Setup`).
 - **In Menus:**
   - Use **Rocker Left / Right** (`GPIO 6` / `4`) to change selection.
   - Press **Menu** (`GPIO 2`) or **Rocker Press** (`GPIO 5`) to confirm.

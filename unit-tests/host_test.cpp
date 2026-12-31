@@ -584,9 +584,10 @@ int main() {
     };
 
     MenuViewState ms;
-    ms.selectedMain = MENU_ITEM_SETUP;
+    ms.selectedMain = MENU_ITEM_TIME;
     ms.selectedUnit = UNIT_IMPERIAL;
     ms.activeUnits = UNIT_METRIC;
+    ms.activeTimeFormat = TIME_FORMAT_12H;
     ms.selectedLocation = 2; // Chicago selected
     ms.activeLocation = 1;   // Los Angeles active
     ms.locations = testLocs;

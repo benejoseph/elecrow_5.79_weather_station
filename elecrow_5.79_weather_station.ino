@@ -1381,7 +1381,7 @@ static uint64_t remainingSleepSeconds() {
 
 static void populateMenuState(MenuViewState &state) {
     const EditableLocation &cfg = getActiveLocation();
-    state.selectedMain = MENU_ITEM_UNITS;
+    state.selectedMain = MENU_ITEM_TIME;
     state.selectedUnit = static_cast<int>(gActiveUnits);
     state.activeUnits = gActiveUnits;
     state.activeTimeFormat = gTimeFormat;
@@ -1664,7 +1664,13 @@ static void runMenuLoop() {
                 state.selectedMain = (state.selectedMain + 1) % MENU_ITEM_COUNT;
                 needsRedraw = true;
             } else if (ev == BTN_MENU || ev == BTN_PRESS) {
-                if (state.selectedMain == MENU_ITEM_UNITS) {
+                if (state.selectedMain == MENU_ITEM_TIME) {
+                    gTimeFormat = (gTimeFormat == TIME_FORMAT_12H) ? TIME_FORMAT_24H : TIME_FORMAT_12H;
+                    state.activeTimeFormat = gTimeFormat;
+                    saveTimeFormatPreference(gTimeFormat);
+                    Serial.printf("Time format toggled -> %s\n",
+                                  (gTimeFormat == TIME_FORMAT_12H) ? "12-hour (AM/PM)" : "24-hour");
+                } else if (state.selectedMain == MENU_ITEM_UNITS) {
                     state.selectedUnit = static_cast<int>(state.activeUnits);
                     currentScreen = SCREEN_UNITS;
                 } else if (state.selectedMain == MENU_ITEM_LOCATION) {

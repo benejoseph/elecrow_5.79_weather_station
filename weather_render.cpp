@@ -1249,6 +1249,21 @@ static void drawSelectionTriangle(int cx, int topY, uint16_t color) {
     }
 }
 
+static void drawTimeIcon(int cx, int cy, uint16_t fg, uint16_t bg) {
+    // Crisp clock face with 12/3/6/9 ticks and hands
+    drawFilledCircle(cx, cy, 24, fg);
+    drawFilledCircle(cx, cy, 20, bg);
+    // Cardinal hour ticks
+    fillRect(cx - 1, cy - 18, cx + 1, cy - 14, fg);
+    fillRect(cx - 1, cy + 14, cx + 1, cy + 18, fg);
+    fillRect(cx - 18, cy - 1, cx - 14, cy + 1, fg);
+    fillRect(cx + 14, cy - 1, cx + 18, cy + 1, fg);
+    // Clock hands (pointing ~10:10 / 12:15 style -> crisp 12 and 3 hands)
+    drawThickLine(cx, cy, cx, cy - 12, 3, fg);
+    drawThickLine(cx, cy, cx + 10, cy + 4, 3, fg);
+    drawFilledCircle(cx, cy, 3, fg);
+}
+
 static void drawUnitsIcon(int cx, int cy, uint16_t fg, uint16_t bg) {
     // Thermometer bulb + stem
     fillRect(cx - 22, cy - 22, cx - 12, cy + 8, fg);
@@ -1310,6 +1325,7 @@ static void drawMenuTile(int x, int y, int size, bool selected, const char *labe
     else if (iconKind == 2) drawSetupIcon(cx, iconY, fg, bg);
     else if (iconKind == 3) drawTextCentered(cx, iconY - 12, "C/mm", 24, fg);
     else if (iconKind == 4) drawTextCentered(cx, iconY - 12, "F/in", 24, fg);
+    else if (iconKind == 5) drawTimeIcon(cx, iconY, fg, bg);
 
     drawTextCentered(cx, y + size - 32, label, 24, fg);
 
@@ -1326,12 +1342,15 @@ void renderMainMenu(const MenuViewState &state, const WeatherData &data) {
     drawMenuHeader("Menu", "Rocker: Move   Menu: Select   Exit: Back");
 
     const int tileSize = 148;
-    const int gap = 58;
+    const int gap = 34;
     const int totalW = MENU_ITEM_COUNT * tileSize + (MENU_ITEM_COUNT - 1) * gap;
     const int startX = (DISPLAY_W - totalW) / 2;
     const int startY = 66;
 
     // Subtitles reflecting live config
+    const char *timeSub = (state.activeTimeFormat == TIME_FORMAT_12H)
+        ? "12-Hour (3:30 PM)"
+        : "24-Hour (15:30)";
     const char *unitSub = (state.activeUnits == UNIT_IMPERIAL) ? "Imperial (F, in)" : "Metric (C, mm)";
     char locSub[64];
     if (state.locations && state.locationCount > 0 &&
@@ -1343,12 +1362,13 @@ void renderMainMenu(const MenuViewState &state, const WeatherData &data) {
     } else {
         snprintf(locSub, sizeof(locSub), "%.2f, %.2f", state.lat, state.lon);
     }
-    const char *labels[MENU_ITEM_COUNT] = {"Units", "Location", "Setup"};
-    const char *subs[MENU_ITEM_COUNT]   = {unitSub, locSub, ""};
+    const char *labels[MENU_ITEM_COUNT] = {"Time", "Units", "Location", "Setup"};
+    const char *subs[MENU_ITEM_COUNT]   = {timeSub, unitSub, locSub, ""};
+    const int iconKinds[MENU_ITEM_COUNT] = {5, 0, 1, 2};
 
     for (int i = 0; i < MENU_ITEM_COUNT; i++) {
         int tx = startX + i * (tileSize + gap);
-        drawMenuTile(tx, startY, tileSize, (i == state.selectedMain), labels[i], subs[i], i);
+        drawMenuTile(tx, startY, tileSize, (i == state.selectedMain), labels[i], subs[i], iconKinds[i]);
     }
 }
 

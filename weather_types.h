@@ -90,7 +90,8 @@ enum ScreenId {
 };
 
 enum MainMenuItem {
-    MENU_ITEM_UNITS = 0,
+    MENU_ITEM_TIME = 0,
+    MENU_ITEM_UNITS,
     MENU_ITEM_LOCATION,
     MENU_ITEM_SETUP,
     MENU_ITEM_COUNT
